@@ -794,7 +794,7 @@ void EcoworthyBms::on_config_1c00_data_(const std::vector<uint8_t> &data) {
     uint16_t year = get_16bit(46);
     uint16_t month = get_16bit(48);
     uint16_t day = get_16bit(50);
-    char date_str[16];
+    char date_str[18];  // fits the widest uint16 values (65535-65535-65535)
     snprintf(date_str, sizeof(date_str), "%04u-%02u-%02u", year, month, day);
     ESP_LOGD(TAG, "Manufacturing date: %s", date_str);
     // Publish to pack_serial_number sensor as "Mfg: YYYY-MM-DD"
