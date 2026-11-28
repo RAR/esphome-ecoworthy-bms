@@ -14,6 +14,32 @@ static const uint8_t FUNCTION_WRITE = 0x79;
 static const uint16_t ECOWORTHY_RESPONSE_TIMEOUT = 2000;
 static const uint16_t ECOWORTHY_MIN_MSG_LEN = 10;  // addr + func + start(2) + end(2) + len(2) + crc(2)
 
+// Frames are logged up to this many bytes.
+static const size_t LOG_FRAME_MAX = 32;
+// "XX." per byte, the last separator's place holds the terminating NUL.
+static const size_t LOG_FRAME_BUF = LOG_FRAME_MAX * 3;
+
+// Formats bytes as "AA.BB.CC" into buf, stopping at whichever runs out first: the data, max_bytes or the buffer.
+// ESPHome 2026.11 removed format_hex_pretty(), and its replacement format_hex_pretty_to() only exists from 2026.1,
+// so this keeps the component building on both sides of that change.
+static const char *format_frame(char *buf, size_t buf_size, const uint8_t *data, size_t len, size_t max_bytes) {
+  static const char HEX_DIGITS[] = "0123456789ABCDEF";
+  if (buf_size == 0)
+    return buf;
+  size_t pos = 0;
+  for (size_t i = 0; i < len && i < max_bytes; i++) {
+    const size_t need = (i == 0 ? 2 : 3);
+    if (pos + need >= buf_size)
+      break;
+    if (i != 0)
+      buf[pos++] = '.';
+    buf[pos++] = HEX_DIGITS[data[i] >> 4];
+    buf[pos++] = HEX_DIGITS[data[i] & 0x0F];
+  }
+  buf[pos] = '\0';
+  return buf;
+}
+
 void EcoworthyModbus::setup() {
   if (this->flow_control_pin_ != nullptr) {
     this->flow_control_pin_->setup();
@@ -160,7 +186,10 @@ void EcoworthyModbus::send_next_request_() {
       this->flow_control_pin_->digital_write(false);
     }
 
-    ESP_LOGD(TAG, "Sent write: %s", format_hex_pretty(frame.data(), std::min(frame_size, (size_t)32)).c_str());
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+    char hex[LOG_FRAME_BUF];
+    ESP_LOGD(TAG, "Sent write: %s", format_frame(hex, sizeof(hex), frame.data(), frame_size, LOG_FRAME_MAX));
+#endif
   } else {
     // Read frame format: addr(1) + func(1) + start_addr(2) + end_addr(2) + data_len(2) + crc(2)
     uint8_t frame[10];
@@ -188,7 +217,10 @@ void EcoworthyModbus::send_next_request_() {
       this->flow_control_pin_->digital_write(false);
     }
 
-    ESP_LOGV(TAG, "Sent read: %s", format_hex_pretty(frame, 10).c_str());
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+    char hex[LOG_FRAME_BUF];
+    ESP_LOGV(TAG, "Sent read: %s", format_frame(hex, sizeof(hex), frame, sizeof(frame), LOG_FRAME_MAX));
+#endif
   }
   
   this->last_send_ = millis();
@@ -246,7 +278,11 @@ bool EcoworthyModbus::parse_modbus_byte_(uint8_t byte) {
       return false;
     }
 
-    ESP_LOGV(TAG, "Received %d bytes: %s", expected_len, format_hex_pretty(raw, std::min(expected_len, (size_t)32)).c_str());
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+    char hex[LOG_FRAME_BUF];
+    ESP_LOGV(TAG, "Received %u bytes: %s", (unsigned) expected_len,
+             format_frame(hex, sizeof(hex), raw, expected_len, LOG_FRAME_MAX));
+#endif
 
     // Dispatch to devices
     for (auto *device : this->devices_) {
